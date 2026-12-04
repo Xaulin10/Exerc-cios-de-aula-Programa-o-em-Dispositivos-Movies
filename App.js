@@ -114,7 +114,7 @@ function Galeria() {
       {
         text: "Apagar",
         style: "destructive",
-        onPress: () => {
+        onPress: async () => {
           new File(foto.uri).delete();
           setFotos((atuais) => atuais.filter((f) => f.id !== foto.id));
         },
@@ -128,7 +128,7 @@ function Galeria() {
       {
         text: "Apagar tudo",
         style: "destructive",
-        onPress: () => {
+        onPress: async () => {
           pasta.delete();
           pasta.create({ idempotent: true });
           setFotos([]);
