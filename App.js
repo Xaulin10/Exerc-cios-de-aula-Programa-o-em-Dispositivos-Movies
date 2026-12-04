@@ -1,20 +1,38 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   View,
   Text,
   Pressable,
   FlatList,
   Image,
+  Alert,
   StyleSheet,
   StatusBar,
   useWindowDimensions,
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import * as ImagePicker from "expo-image-picker";
+import { File, Directory, Paths } from "expo-file-system";
 
 const COLUNAS = 3;
 const PADDING = 16;
 const MARGEM = 3;
+
+// P1: a pasta permanente onde as fotos sao armazenadas
+const pasta = new Directory(Paths.document, "fotos");
+
+// P2: copiar a foto para a pasta permanente
+async function guardarNaPasta(uri) {
+  pasta.create({ idempotent: true });
+
+  const origem = new File(uri);
+  const extensao = uri.split(".").pop();
+  const nome = `${Date.now()}.${extensao}`;
+  const destino = new File(pasta, nome);
+
+  await origem.copy(destino);
+  return destino.uri;
+}
 
 function Galeria() {
   const [fotos, setFotos] = useState([]);
@@ -22,21 +40,47 @@ function Galeria() {
 
   const tamanho = (width - PADDING * 2) / COLUNAS - MARGEM * 2;
 
-  const adicionar = (resultado) => {
+  // Desafio: Espaço ocupado e apagar tudo
+  const mb = useMemo(() => {
+    const total = pasta
+      .list()
+      .filter((item) => item instanceof File)
+      .reduce((soma, f) => soma + (f.size ?? 0), 0);
+    return (total / 1024 / 1024).toFixed(1);
+  }, [fotos]);
+
+  // p3: guardar a copia e retornar o URI
+  async function adicionarFoto(uri) {
+    const uriGuardado = await guardarNaPasta(uri);
+    const nova = { id: uriGuardado, uri: uriGuardado };
+    setFotos((atuais) => [nova, ...atuais]);
+  }
+
+  const adicionar = async (resultado) => {
     if (resultado && !resultado.canceled && resultado.assets?.length) {
-      const uri = resultado.assets[0].uri;
-      setFotos((atuais) => [uri, ...atuais]);
+      await adicionarFoto(resultado.assets[0].uri);
     }
   };
 
-  // O android pd reiniciar a app ao abrir a camara: recupera a foto perdida
+  // p4: ao abrir, carregar a pasta e recuperar pendente
   useEffect(() => {
     (async () => {
       try {
+        pasta.create({ idempotent: true });
+
+        const guardadas = pasta
+          .list()
+          .filter((item) => item instanceof File)
+          .sort((a, b) => b.name.localeCompare(a.name))
+          .map((f) => ({ id: f.uri, uri: f.uri }));
+
+        setFotos(guardadas);
+
+        // Se as condições forem verdadeiras, adiciona a imagem recuperada
         const pendente = await ImagePicker.getPendingResultAsync();
-        if (pendente && !Array(pendente)) adicionar(pendente);
+        if (pendente && !Array.isArray(pendente)) await adicionar(pendente);
       } catch (e) {
-        console.log("Erro ao recuperar resultado pendente:", e);
+        console.log("Erro ao carregar:", e);
       }
     })();
   }, []);
@@ -45,9 +89,9 @@ function Galeria() {
     try {
       const p = await ImagePicker.requestCameraPermissionsAsync();
       if (!p.granted) return;
-      adicionar(await ImagePicker.launchCameraAsync({ quality: 0.7 }));
+      await adicionar(await ImagePicker.launchCameraAsync({ quality: 0.7 }));
     } catch (e) {
-      console.log("Erro camara", e);
+      console.log("Erro câmara:", e);
     }
   };
 
@@ -55,25 +99,69 @@ function Galeria() {
     try {
       const p = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!p.granted) return;
-      adicionar(await ImagePicker.launchImageLibraryAsync({ quality: 0.7 }));
+      await adicionar(
+        await ImagePicker.launchImageLibraryAsync({ quality: 0.7 }),
+      );
     } catch (e) {
-      console.log("Erro galeria", e);
+      console.log("Erro galeria:", e);
     }
   };
 
+  // P5: apagar com configuração (ficheiro e estado)
+  function apagarFoto(foto) {
+    Alert.alert("Apagar foto?", "Não dá para desfazer.", [
+      { text: "Cancelar", style: "cancel" },
+      {
+        text: "Apagar",
+        style: "destructive",
+        onPress: () => {
+          new File(foto.uri).delete();
+          setFotos((atuais) => atuais.filter((f) => f.id !== foto.id));
+        },
+      },
+    ]);
+  }
+
+  function apagarTudo() {
+    Alert.alert("Apagar tudo?", "Todas as fotos guardadas serão apagadas.", [
+      { text: "Cancelar", style: "cancel" },
+      {
+        text: "Apagar tudo",
+        style: "destructive",
+        onPress: () => {
+          pasta.delete();
+          pasta.create({ idempotent: true });
+          setFotos([]);
+        },
+      },
+    ]);
+  }
+
   return (
     <SafeAreaView style={styles.safe}>
-      <StatusBar barStyle="dark-content" backgroundColor="#F%F7FA" />
+      <StatusBar barStyle="dark-content" backgroundColor="#F5F7FA" />
 
       <View style={styles.container}>
         <Text style={styles.titulo}>Mini Galeria</Text>
         <Text style={styles.subtitulo}>
           {fotos.length === 0
-            ? "Ainda nao ha fotos"
-            : `${fotos.length} ${fotos.length === 1 ? "foto" : "fotos"}`}
+            ? "Ainda não há fotos"
+            : `${fotos.length} ${fotos.length === 1 ? "foto" : "fotos"} . Espaço ocupado: ${mb} MB`}
         </Text>
 
         <View style={styles.botoes}>
+          <Pressable
+            onPress={apagarTudo}
+            disabled={fotos.length === 0}
+            style={({ pressed }) => [
+              styles.botaoApagar,
+              fotos.length === 0 && styles.desativado,
+              pressed && styles.premidoApagar,
+            ]}
+          >
+            <Text style={styles.textoApagar}>Apagar tudo</Text>
+          </Pressable>
+
           <Pressable
             onPress={tirarFoto}
             style={({ pressed }) => [styles.botao, pressed && styles.premido]}
@@ -92,16 +180,18 @@ function Galeria() {
         <FlatList
           data={fotos}
           numColumns={COLUNAS}
-          keyExtractor={(uri, index) => uri + index}
+          keyExtractor={(item) => item.id}
           renderItem={({ item }) => (
-            <Image
-              source={{ uri: item }}
-              style={[styles.miniatura, { width: tamanho, height: tamanho }]}
-            />
+            <Pressable onLongPress={() => apagarFoto(item)}>
+              <Image
+                source={{ uri: item.uri }}
+                style={[styles.miniatura, { width: tamanho, height: tamanho }]}
+              />
+            </Pressable>
           )}
           ListEmptyComponent={
             <Text style={styles.vazio}>
-              Tira uma foto ou escolhe uma da galeria para comecar.
+              Tira uma foto ou escolhe uma da galeria para começar.
             </Text>
           }
           contentContainerStyle={styles.lista}
@@ -139,4 +229,16 @@ const styles = StyleSheet.create({
   lista: { paddingBottom: 16 },
   miniatura: { margin: MARGEM, borderRadius: 8, backgroundColor: "#DDE2EA" },
   vazio: { textAlign: "center", color: "#6B7686", marginTop: 40 },
+  botaoApagar: {
+    paddingVertical: 12,
+    borderRadius: 12,
+    borderWidth: 2,
+    borderColor: "#D32F2F",
+    backgroundColor: "#FFFFFF",
+    alignItems: "center",
+    marginBottom: 16,
+  },
+  premidoApagar: { borderBlockColor: "#FDECEC" },
+  desativado: { opacity: 0.4 },
+  textoApagar: { fontSize: 16, fontWeight: "600", color: "#D32F2F" },
 });
